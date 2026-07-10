@@ -1,0 +1,84 @@
+"""
+classify.py — CLI demo: score network flow records with the trained models.
+
+Takes a CSV of NSL-KDD-schema flow records (the same 41 raw columns used
+for training, no label/difficulty column needed) and prints a per-row
+classification: benign vs. attack, plus the predicted attack category
+and the model's confidence.
+
+Usage:
+    python classify.py --input sample_flows.csv
+    python classify.py --input sample_flows.csv --model multiclass
+"""
+
+import argparse
+import json
+import joblib
+import pandas as pd
+
+from columns import COLUMN_NAMES, CATEGORICAL_COLUMNS
+
+MODELS_DIR = "../models"
+
+# Raw feature columns only (no label/difficulty — those aren't present
+# in a real unlabeled capture, which is what this script simulates).
+RAW_FEATURE_COLUMNS = COLUMN_NAMES[:-2]
+
+
+def load_artifacts():
+    scaler = joblib.load(f"{MODELS_DIR}/scaler.joblib")
+    with open(f"{MODELS_DIR}/feature_names.json") as fh:
+        feature_names = json.load(fh)
+    rf_bin = joblib.load(f"{MODELS_DIR}/rf_binary.joblib")
+    rf_cat = joblib.load(f"{MODELS_DIR}/rf_multiclass.joblib")
+    label_encoder = joblib.load(f"{MODELS_DIR}/multiclass_label_encoder.joblib")
+    return scaler, feature_names, rf_bin, rf_cat, label_encoder
+
+
+def prepare_features(df: pd.DataFrame, feature_names, scaler):
+    """One-hot encode + align + scale a raw flow DataFrame to match training features."""
+    encoded = pd.get_dummies(df, columns=CATEGORICAL_COLUMNS)
+    # Align to the exact training feature set (missing cols -> 0, extras dropped)
+    encoded = encoded.reindex(columns=feature_names, fill_value=0)
+    X = scaler.transform(encoded.values.astype(float))
+    return X
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Classify network flow records for intrusion detection.")
+    parser.add_argument("--input", required=True, help="CSV of flow records (NSL-KDD raw schema, no header).")
+    parser.add_argument("--has-header", action="store_true", help="Set if the CSV already has a header row.")
+    args = parser.parse_args()
+
+    scaler, feature_names, rf_bin, rf_cat, label_encoder = load_artifacts()
+
+    if args.has_header:
+        df = pd.read_csv(args.input)
+    else:
+        df = pd.read_csv(args.input, header=None, names=RAW_FEATURE_COLUMNS)
+
+    X = prepare_features(df, feature_names, scaler)
+
+    bin_pred = rf_bin.predict(X)
+    bin_proba = rf_bin.predict_proba(X)[:, 1]  # probability of "attack"
+
+    cat_pred_enc = rf_cat.predict(X)
+    cat_pred = label_encoder.inverse_transform(
+        label_encoder.transform(cat_pred_enc)  # no-op if already strings; kept for safety
+    ) if cat_pred_enc.dtype.kind in "iu" else cat_pred_enc
+
+    print(f"{'Row':<5} {'Verdict':<10} {'Confidence':<12} {'Category':<10} {'Src/Dst Bytes'}")
+    print("-" * 60)
+    for i in range(len(df)):
+        verdict = "ATTACK" if bin_pred[i] == 1 else "benign"
+        conf = f"{bin_proba[i]*100:.1f}%"
+        category = cat_pred[i]
+        src_dst = f"{df.iloc[i]['src_bytes']}/{df.iloc[i]['dst_bytes']}"
+        print(f"{i:<5} {verdict:<10} {conf:<12} {category:<10} {src_dst}")
+
+    n_attacks = int(bin_pred.sum())
+    print(f"\n{n_attacks}/{len(df)} flow(s) flagged as attacks.")
+
+
+if __name__ == "__main__":
+    main()

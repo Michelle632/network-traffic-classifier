@@ -1,0 +1,18 @@
+{
+  "rf_binary": {
+    "accuracy": 0.7649041873669269,
+    "train_time_sec": 16.461804151535034
+  },
+  "mlp_binary": {
+    "accuracy": 0.7777679205110007,
+    "train_time_sec": 22.065582513809204
+  },
+  "rf_multiclass": {
+    "accuracy": 0.736737047551455,
+    "train_time_sec": 17.255730390548706
+  },
+  "mlp_multiclass": {
+    "accuracy": 0.7620652945351313,
+    "train_time_sec": 23.75789189338684
+  }
+}
