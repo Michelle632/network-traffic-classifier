@@ -19,11 +19,10 @@ python src/classify.py --help
 
 ### Try the sample
 
-The scripts resolve model and output paths relative to the working directory. Run them from `src/`. Only load trusted joblib files. If you do not trust the bundled model artifacts, train your own in a disposable checkout first.
+Model and output paths are resolved relative to the module location, so the CLI works from any working directory. Only load trusted joblib files. If you do not trust the bundled model artifacts, train your own in a disposable checkout first.
 
 ```bash
-cd src
-python classify.py --input sample_flows.csv
+python src/classify.py --input sample_flows.csv
 ```
 
 The sample has eight rows. In the recorded run below, four were flagged. The column headed **Confidence** is the binary model's estimated probability of the attack class. A benign prediction with a low percentage is therefore expected. The category comes from a separate classifier.
@@ -51,8 +50,7 @@ From the **repository root**, review [the dataset download script](download_data
 
 ```bash
 bash download_data.sh
-cd src
-python train.py
+python src/train.py
 ```
 
 Use the original train and test split of 125,973 and 22,544 rows respectively. If a model fails to load after a dependency change, retrain and evaluate with the same environment. Record package versions when comparing runs.

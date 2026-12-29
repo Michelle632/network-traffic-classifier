@@ -17,11 +17,14 @@ import sys
 from pathlib import Path
 
 import joblib
+import os
 import pandas as pd
 
 from columns import CATEGORICAL_COLUMNS, COLUMN_NAMES
 
-MODELS_DIR = "../models"
+MODELS_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "models"
+)
 
 # Raw feature columns only (no label/difficulty — those aren't present
 # in a real unlabeled capture, which is what this script simulates).
