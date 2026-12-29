@@ -14,11 +14,14 @@ Usage:
 import argparse
 import json
 import joblib
+import os
 import pandas as pd
 
 from columns import COLUMN_NAMES, CATEGORICAL_COLUMNS
 
-MODELS_DIR = "../models"
+MODELS_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "models"
+)
 
 # Raw feature columns only (no label/difficulty — those aren't present
 # in a real unlabeled capture, which is what this script simulates).
