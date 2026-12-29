@@ -1,0 +1,170 @@
+"""Tests for actionable input file errors in src/classify.py."""
+
+import builtins
+import gzip
+import sys
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import pytest
+
+SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+import classify
+
+
+def _synthetic_row() -> str:
+    # Synthetic 41-column NSL-KDD-schema row matching RAW_FEATURE_COLUMNS.
+    values = ["0", "tcp", "http", "SF", "181", "5450"] + ["0"] * 35
+    return ",".join(values) + "\n"
+
+
+def test_missing_file_fails_before_loading_models(tmp_path, monkeypatch, capsys):
+    missing = tmp_path / "missing.csv"
+    monkeypatch.setattr(sys, "argv", ["classify.py", "--input", str(missing)])
+    load_mock = mock.Mock(side_effect=AssertionError("models must not load"))
+    monkeypatch.setattr(classify, "load_artifacts", load_mock)
+
+    with pytest.raises(SystemExit) as exc:
+        classify.main()
+
+    assert exc.value.code == 1
+    assert not load_mock.called
+    err = capsys.readouterr().err
+    assert "not found" in err.lower()
+    assert str(missing) in err
+
+
+def test_empty_file_fails_before_loading_models(tmp_path, monkeypatch, capsys):
+    empty = tmp_path / "empty.csv"
+    empty.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["classify.py", "--input", str(empty)])
+    load_mock = mock.Mock(side_effect=AssertionError("models must not load"))
+    monkeypatch.setattr(classify, "load_artifacts", load_mock)
+
+    with pytest.raises(SystemExit) as exc:
+        classify.main()
+
+    assert exc.value.code == 1
+    assert not load_mock.called
+    err = capsys.readouterr().err
+    assert "empty" in err.lower()
+
+
+def test_whitespace_only_file_fails_before_loading_models(tmp_path, monkeypatch, capsys):
+    blank = tmp_path / "blank.csv"
+    blank.write_text("   \n\t\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["classify.py", "--input", str(blank)])
+    load_mock = mock.Mock(side_effect=AssertionError("models must not load"))
+    monkeypatch.setattr(classify, "load_artifacts", load_mock)
+
+    with pytest.raises(SystemExit) as exc:
+        classify.main()
+
+    assert exc.value.code == 1
+    assert not load_mock.called
+    assert "empty" in capsys.readouterr().err.lower()
+
+
+def test_header_only_csv_fails_before_loading_models(tmp_path, monkeypatch, capsys):
+    header_only = tmp_path / "header_only.csv"
+    header_only.write_text(",".join(classify.RAW_FEATURE_COLUMNS) + "\n", encoding="utf-8")
+    monkeypatch.setattr(
+        sys, "argv", ["classify.py", "--input", str(header_only), "--has-header"]
+    )
+    load_mock = mock.Mock(side_effect=AssertionError("models must not load"))
+    monkeypatch.setattr(classify, "load_artifacts", load_mock)
+
+    with pytest.raises(SystemExit) as exc:
+        classify.main()
+
+    assert exc.value.code == 1
+    assert not load_mock.called
+    assert "no flow records" in capsys.readouterr().err.lower()
+
+
+def test_directory_path_fails_before_loading_models(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["classify.py", "--input", str(tmp_path)])
+    load_mock = mock.Mock(side_effect=AssertionError("models must not load"))
+    monkeypatch.setattr(classify, "load_artifacts", load_mock)
+
+    with pytest.raises(SystemExit) as exc:
+        classify.main()
+
+    assert exc.value.code == 1
+    assert not load_mock.called
+    assert "directory" in capsys.readouterr().err.lower()
+
+
+def test_permission_error_fails_before_loading_models(tmp_path, monkeypatch, capsys):
+    restricted = tmp_path / "restricted.csv"
+    restricted.write_text(_synthetic_row(), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["classify.py", "--input", str(restricted)])
+    load_mock = mock.Mock(side_effect=AssertionError("models must not load"))
+    monkeypatch.setattr(classify, "load_artifacts", load_mock)
+    monkeypatch.setattr(
+        builtins,
+        "open",
+        mock.Mock(side_effect=PermissionError(13, "Permission denied", str(restricted))),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        classify.main()
+
+    assert exc.value.code == 1
+    assert not load_mock.called
+    err = capsys.readouterr().err
+    assert "permission" in err.lower() or "not readable" in err.lower()
+
+
+def test_internal_exception_is_not_swallowed(tmp_path, monkeypatch):
+    valid = tmp_path / "valid.csv"
+    valid.write_text(_synthetic_row(), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["classify.py", "--input", str(valid)])
+    monkeypatch.setattr(
+        classify,
+        "load_artifacts",
+        mock.Mock(side_effect=RuntimeError("corrupt model artifact")),
+    )
+
+    with pytest.raises(RuntimeError, match="corrupt model artifact"):
+        classify.main()
+
+
+def test_valid_synthetic_input_scores_successfully(tmp_path, monkeypatch, capsys):
+    valid = tmp_path / "valid.csv"
+    valid.write_text(_synthetic_row(), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["classify.py", "--input", str(valid)])
+
+    scaler = mock.Mock()
+    scaler.transform.return_value = np.zeros((1, 2))
+    rf_bin = mock.Mock()
+    rf_bin.predict.return_value = np.array([0])
+    rf_bin.predict_proba.return_value = np.array([[0.95, 0.05]])
+    rf_cat = mock.Mock()
+    rf_cat.predict.return_value = np.array(["normal"])
+    label_encoder = mock.Mock()
+
+    monkeypatch.setattr(
+        classify,
+        "load_artifacts",
+        mock.Mock(return_value=(scaler, ["src_bytes", "dst_bytes"], rf_bin, rf_cat, label_encoder)),
+    )
+
+    classify.main()
+    out = capsys.readouterr().out
+    assert "benign" in out
+    assert "0/1 flow(s) flagged as attacks." in out
+
+
+def test_gzipped_csv_input_remains_supported(tmp_path):
+    gz_path = tmp_path / "flows.csv.gz"
+    with gzip.open(gz_path, "wt", encoding="utf-8") as fh:
+        fh.write(_synthetic_row())
+
+    df = classify.load_input_csv(str(gz_path), has_header=False)
+    assert len(df) == 1
+    assert list(df.columns) == classify.RAW_FEATURE_COLUMNS

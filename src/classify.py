@@ -13,16 +13,82 @@ Usage:
 
 import argparse
 import json
+import sys
+from pathlib import Path
+
 import joblib
 import pandas as pd
 
-from columns import COLUMN_NAMES, CATEGORICAL_COLUMNS
+from columns import CATEGORICAL_COLUMNS, COLUMN_NAMES
 
 MODELS_DIR = "../models"
 
 # Raw feature columns only (no label/difficulty — those aren't present
 # in a real unlabeled capture, which is what this script simulates).
 RAW_FEATURE_COLUMNS = COLUMN_NAMES[:-2]
+
+
+class InputFileError(Exception):
+    """Raised when the user-supplied input CSV cannot be read or contains no rows."""
+
+
+def _is_directory(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def load_input_csv(input_path: str, has_header: bool) -> pd.DataFrame:
+    """Validate and read the input CSV before loading model artifacts."""
+    if not input_path or not input_path.strip():
+        raise InputFileError(
+            "Input path is empty. Pass the path to a CSV file with --input."
+        )
+
+    path = Path(input_path)
+    try:
+        if has_header:
+            df = pd.read_csv(path)
+        else:
+            df = pd.read_csv(path, header=None, names=RAW_FEATURE_COLUMNS)
+    except FileNotFoundError as exc:
+        raise InputFileError(
+            f"Input file not found: {input_path}. "
+            "Check the --input path and verify the file exists."
+        ) from exc
+    except IsADirectoryError as exc:
+        raise InputFileError(
+            f"Input path is a directory, not a CSV file: {input_path}. "
+            "Pass the path to a CSV file with --input."
+        ) from exc
+    except PermissionError as exc:
+        if _is_directory(path):
+            raise InputFileError(
+                f"Input path is a directory, not a CSV file: {input_path}. "
+                "Pass the path to a CSV file with --input."
+            ) from exc
+        raise InputFileError(
+            f"Input file is not readable (permission denied): {input_path}. "
+            "Check the file permissions and try again."
+        ) from exc
+    except pd.errors.EmptyDataError as exc:
+        raise InputFileError(
+            f"Input file is empty: {input_path}. "
+            "Provide a CSV file with at least one network flow record."
+        ) from exc
+    except OSError as exc:
+        raise InputFileError(
+            f"Could not read input file {input_path}: {exc.strerror or exc}. "
+            "Verify the path points to a readable CSV file."
+        ) from exc
+
+    if df.empty:
+        raise InputFileError(
+            f"Input file is empty (contains no flow records): {input_path}. "
+            "Add at least one data row (not just a header) and try again."
+        )
+    return df
 
 
 def load_artifacts():
@@ -50,12 +116,13 @@ def main():
     parser.add_argument("--has-header", action="store_true", help="Set if the CSV already has a header row.")
     args = parser.parse_args()
 
-    scaler, feature_names, rf_bin, rf_cat, label_encoder = load_artifacts()
+    try:
+        df = load_input_csv(args.input, args.has_header)
+    except InputFileError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
-    if args.has_header:
-        df = pd.read_csv(args.input)
-    else:
-        df = pd.read_csv(args.input, header=None, names=RAW_FEATURE_COLUMNS)
+    scaler, feature_names, rf_bin, rf_cat, label_encoder = load_artifacts()
 
     X = prepare_features(df, feature_names, scaler)
 
