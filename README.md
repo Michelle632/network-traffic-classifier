@@ -1,70 +1,33 @@
-# Network Traffic Classifier — ML-Based Intrusion Detection
+# Network Traffic Classifier
 
-A machine learning pipeline that classifies network flow records as benign or
-malicious, and further categorizes attacks into DoS, Probe, R2L, and U2R,
-using the **NSL-KDD** benchmark dataset.
+Compare Random Forest and multilayer perceptron (MLP) models on **NSL-KDD** network-flow records. The project evaluates both binary classification and five-way classification. The CLI reads CSV files with 41 features per row.
 
-This project compares a tree-based baseline (**Random Forest**) against a
-**feedforward neural network (MLP)** on both a binary and a multi-class
-formulation of the problem, and includes a CLI demo that scores new flow
-records with the trained models.
-
-## Why NSL-KDD
-
-NSL-KDD is a widely cited benchmark in intrusion-detection research. It fixes
-several known issues in the original KDD Cup 1999 dataset (removes duplicate
-records that biased earlier models toward frequent attack types) and —
-importantly — its test set (`KDDTest+`) intentionally includes attack
-patterns and difficulty levels not present in the training set (`KDDTrain+`).
-That makes it a genuinely harder, more realistic generalization test than a
-random train/test split of the same distribution, which is also why
-published NSL-KDD benchmarks typically land in the 75–85% accuracy range
-rather than near 99% — this project's results are consistent with that.
-
-- Train: 125,973 labeled connection records
-- Test: 22,544 labeled connection records
-- 41 raw features per record (duration, protocol, service, byte counts,
-  flow statistics, host-based statistics, etc.)
-- 23 distinct attack types, grouped here into 4 top-level categories: DoS,
-  Probe, R2L (remote-to-local), U2R (user-to-root)
-
-## Project structure
-
-```
-network-traffic-classifier/
-├── data/                       # NSL-KDD train/test files
-├── src/
-│   ├── columns.py              # Feature names + attack→category mapping
-│   ├── preprocess.py           # Load, encode, scale pipeline
-│   ├── train.py                # Trains all 4 models, saves metrics/plots
-│   ├── classify.py             # CLI demo: score new flow records
-│   └── sample_flows.csv        # Example unlabeled flows for the demo
-├── models/                     # Saved trained models (joblib)
-├── outputs/                    # Metrics, confusion matrices, charts
-└── requirements.txt
-```
+[Setup](#setup) · [Results](#results) · [Limitations](#limitations) · [Contribute](CONTRIBUTING.md)
 
 ## Setup
 
+Use Python 3.11 for a starting environment. The following commands use a POSIX shell. On Windows, activate the environment with `.venv\Scripts\Activate.ps1` in PowerShell.
+
 ```bash
-pip install -r requirements.txt
+git clone https://github.com/moviii/network-traffic-classifier.git
+cd network-traffic-classifier
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python src/classify.py --help
 ```
 
-## Usage
+### Try the sample
 
-**Train all models** (takes under a minute on CPU):
-```bash
-cd src
-python train.py
-```
+The scripts resolve model and output paths relative to the working directory. Run them from `src/`. Only load trusted joblib files. If you do not trust the bundled model artifacts, train your own in a disposable checkout first.
 
-**Classify new flow records:**
 ```bash
 cd src
 python classify.py --input sample_flows.csv
 ```
 
-Output:
+The sample has eight rows. In the recorded run below, four were flagged. The column headed **Confidence** is the binary model's estimated probability of the attack class. A benign prediction with a low percentage is therefore expected. The category comes from a separate classifier.
+
 ```
 Row   Verdict    Confidence   Category   Src/Dst Bytes
 ------------------------------------------------------------
@@ -80,13 +43,23 @@ Row   Verdict    Confidence   Category   Src/Dst Bytes
 4/8 flow(s) flagged as attacks.
 ```
 
-`sample_flows.csv` contains 8 flow records sampled from the test set (3
-normal, 2 `neptune`/DoS, 2 `satan`/Probe, 1 `guess_passwd`/R2L). Note row 7:
-the R2L attack is missed — this isn't a bug, it's the model's real,
-documented weak spot (see Limitations below), and it's a good illustration
-of why per-class recall matters more than headline accuracy in security ML.
+Compare the predictions with [the answer key](outputs/sample_flows_with_answers.csv). The last row illustrates a missed case. For a CSV with named columns, pass `--has-header` and use the field names in [columns.py](src/columns.py). Raw packet captures are outside this input format.
+
+### Retrain the models
+
+From the **repository root**, review [the dataset download script](download_data.sh) and its source. The download needs Bash, curl and network access. Alternatively, place the two NSL-KDD files in `data/` yourself. Training replaces local model files and evaluation outputs.
+
+```bash
+bash download_data.sh
+cd src
+python train.py
+```
+
+Use the original train and test split of 125,973 and 22,544 rows respectively. If a model fails to load after a dependency change, retrain and evaluate with the same environment. Record package versions when comparing runs.
 
 ## Results
+
+The table summarizes [the saved run](outputs/summary.json). Runtime depends on the machine.
 
 | Model | Task | Accuracy | Train time |
 |---|---|---|---|
@@ -107,54 +80,25 @@ of why per-class recall matters more than headline accuracy in security ML.
 | r2l | 0.81 | 0.00 | 0.84 | 0.10 | 2,885 |
 | u2r | 0.33 | 0.01 | 0.81 | 0.31 | 67 |
 
-**The MLP meaningfully outperforms the Random Forest on the rare attack
-classes (R2L, U2R)**, despite similar overall accuracy — this is the most
-interesting finding in this comparison. It suggests these attack types
-depend on feature interactions the neural net captures better than the
-tree ensemble, though both models still struggle badly here (see below).
+The MLP recovered more of the rare R2L and U2R examples in this run. Both classes remain difficult. The confusion matrices show where the predictions went.
 
-![RF confusion matrix](outputs/rf_multiclass_confusion_matrix.png)
-![MLP confusion matrix](outputs/mlp_multiclass_confusion_matrix.png)
+![Random Forest multiclass confusion matrix](outputs/rf_multiclass_confusion_matrix.png)
+![MLP multiclass confusion matrix](outputs/mlp_multiclass_confusion_matrix.png)
+![Relative feature importance for the binary Random Forest](outputs/rf_binary_feature_importance.png)
 
-### Feature importance (Random Forest, binary task)
+## Limitations
 
-![Feature importance](outputs/rf_binary_feature_importance.png)
+The benchmark is imbalanced and includes test patterns absent from training. Overall accuracy can obscure low recall for small classes. The recorded results describe this dataset and split only. Avoid treating a prediction as a security verdict for a production network.
 
-The top features (`same_srv_rate`, `dst_host_srv_count`, `logged_in`,
-`dst_host_same_srv_rate`) all make networking sense: they capture how
-concentrated a host's traffic is on a single service and whether the
-session authenticated — both classic signals of scanning/flooding behavior
-vs. normal usage.
+## Project guide
 
-## Known limitations (and why they're documented, not hidden)
-
-- **R2L and U2R recall is poor for both models** (near-zero for Random
-  Forest). This matches published NSL-KDD literature — these attack types
-  are behaviorally similar to normal traffic in this feature set and are
-  heavily underrepresented in training data (995 R2L and 52 U2R examples
-  out of ~126,000 training rows). Class weighting was applied but wasn't
-  enough on its own; a production system would need either targeted feature
-  engineering for these classes or a resampling strategy like SMOTE.
-- **Class imbalance**: even the binary task has a real-world-plausible but
-  still uneven split (67,343 normal vs. 58,630 attack in training).
-- **The demo classifier expects NSL-KDD-schema flow records**, not raw
-  `.pcap` files. Extracting these 41 statistical features from live traffic
-  in real time would require a tool like CICFlowMeter or a custom
-  Scapy-based flow aggregator — a natural next step for this project (see
-  Future Work).
-- **Accuracy in the 75–85% range is expected for this dataset**, not a
-  sign of a broken pipeline — see the "Why NSL-KDD" section above.
-
-## Future work
-
-- Real `.pcap` → flow-feature extraction (Scapy or CICFlowMeter) to make
-  the demo work on live/captured traffic instead of pre-labeled CSVs
-- SMOTE or targeted oversampling for R2L/U2R to address the recall gap
-- Hyperparameter tuning (grid/random search) for both models
-- A small Flask dashboard showing live classification results, similar in
-  spirit to the reporting layer in my `web-vuln-scanner` project
-- Try a deeper architecture (more MLP layers, or a 1D-CNN over the feature
-  vector) to see whether the R2L/U2R gap narrows further
+| Path | Purpose |
+| --- | --- |
+| [src/preprocess.py](src/preprocess.py) | Load, encode and scale the benchmark data |
+| [src/train.py](src/train.py) | Fit models and write evaluation files |
+| [src/classify.py](src/classify.py) | Score an input CSV |
+| [outputs](outputs/) | Review saved metrics and plots without running training |
+| [models](models/) | Saved estimators, label mapping and feature order |
 
 ## Dataset citation
 
@@ -162,3 +106,11 @@ M. Tavallaee, E. Bagheri, W. Lu, and A. Ghorbani, "A Detailed Analysis of
 the KDD CUP 99 Data Set," Submitted to Second IEEE Symposium on
 Computational Intelligence for Security and Defense Applications (CISDA),
 2009.
+
+## Contributing
+
+Browse [starter issues](https://github.com/moviii/network-traffic-classifier/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) and read the [contribution guide](CONTRIBUTING.md). Please include a small, reproducible example and your verification results.
+
+## License
+
+Original project code and documentation are available under the [MIT license](LICENSE). The NSL-KDD dataset, derived data and model artifacts are outside this code license. Check their source terms before redistribution.
