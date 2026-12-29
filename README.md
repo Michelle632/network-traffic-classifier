@@ -78,7 +78,7 @@ The table summarizes [the saved run](outputs/summary.json). Runtime depends on t
 | r2l | 0.81 | 0.00 | 0.84 | 0.10 | 2,885 |
 | u2r | 0.33 | 0.01 | 0.81 | 0.31 | 67 |
 
-The MLP recovered more of the rare R2L and U2R examples in this run. Both classes remain difficult. The confusion matrices show where the predictions went.
+The MLP recovered more of the rare R2L and U2R examples in this run. Both classes remain difficult. [Read the confusion matrices](docs/reading-confusion-matrices.md) to see why Random Forest recall rounds to 0.00 for R2L despite 13 correct predictions.
 
 ![Random Forest multiclass confusion matrix](outputs/rf_multiclass_confusion_matrix.png)
 ![MLP multiclass confusion matrix](outputs/mlp_multiclass_confusion_matrix.png)
